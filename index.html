@@ -61,15 +61,23 @@ form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1f
 textarea{width:100%;min-height:84px;resize:vertical}
 .cat-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:20px;padding:4px 10px;margin:0 6px 6px 0;font-size:13px;background:var(--bg)}
 .cat-chip button{min-height:22px;padding:0 5px;border:0;background:transparent;color:var(--bad);font-weight:700}
+.cf-row{display:grid;grid-template-columns:auto 1fr 120px 130px;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.cf-row input{min-height:38px;padding:6px 10px;font-size:15px;width:100%}
+.cf-badge{display:inline-block;font-size:11px;padding:2px 6px;border-radius:6px;background:var(--soft);color:var(--mut);margin-left:6px}
+@media(max-width:600px){.cf-row{grid-template-columns:auto 1fr}.cf-row .cf-amt,.cf-row .cf-note{grid-column:2}}
+.lock-ov{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}
+.lock-card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px;width:100%;max-width:360px;box-shadow:0 12px 32px rgba(0,0,0,.15);display:grid;gap:12px}
+
+
 </style></head><body>
 <main><header><h1>Kakaeibo Ledger</h1><div class="hdr-actions"><button id="menu-btn" class="sm">Menu &amp; Lists</button><button id="calc-toggle" class="sm">Calc</button><button id="theme" class="sm">Light / dark</button></div></header><div id="calc-wrap"></div><div id="view"></div></main>
-<nav id="nav"></nav><dialog id="dlg" style="background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;max-width:320px"><p id="dt"></p><form method="dialog" style="display:flex;justify-content:flex-end;gap:8px"><button value="no" id="no">Cancel</button><button value="yes" class="p">OK</button></form></dialog>
+<div id="lock-wrap"></div><nav id="nav"></nav><dialog id="dlg" style="background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;max-width:320px"><p id="dt"></p><form method="dialog" style="display:flex;justify-content:flex-end;gap:8px"><button value="no" id="no">Cancel</button><button value="yes" class="p">OK</button></form></dialog>
 <dialog id="pdlg" style="background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:16px;max-width:340px;width:90%"><p id="pt" style="margin:0 0 10px"></p><form method="dialog" style="display:grid;gap:10px;grid-template-columns:1fr"><input type="password" id="pinp" autocomplete="current-password" placeholder="Enter password"><div style="display:flex;justify-content:flex-end;gap:8px"><button value="no">Cancel</button><button value="yes" class="p">Confirm</button></div></form></dialog>
 <script>
 const ask=(t,info)=>new Promise(r=>{const d=document.querySelector('#dlg');d.querySelector('#dt').textContent=t;d.querySelector('#no').hidden=!!info;d.returnValue='';d.onclose=()=>r(d.returnValue=='yes');d.showModal()});
 const askPass=t=>new Promise(r=>{const d=document.querySelector('#pdlg'),inp=d.querySelector('#pinp');d.querySelector('#pt').textContent=t;inp.value='';d.returnValue='';d.onclose=()=>r(d.returnValue=='yes'?inp.value:null);d.showModal();setTimeout(()=>inp.focus(),30)});
 const DEFAULT_CATS=['Rent','Electricity','Gas','Auto','Bus / SRide / Metro','Yoga + FTC','Tiffin','Office lunch','Home items (groceries)','Subscriptions','WiFi','Mobile talktime','Cultural spend','Unexpected spend','Play, movie, mall, friends outing','Milk / healthy packaged food','Junk food and orders','Fruits + salad','Protein powder','Clothes and shopping','Electronics','Travel to home','Travel vacation'];
-const KEY='kharcha.v1',BK='kakaeibo.budget',CK='kakaeibo.cats',WK='kakaeibo.workspace',PK='kakaeibo.lock',$=s=>document.querySelector(s);
+const KEY='kharcha.v1',BK='kakaeibo.budget',CK='kakaeibo.cats',WK='kakaeibo.workspace',PK='kakaeibo.lock',AK='kakaeibo.applock',RK='kakaeibo.recurring',$=s=>document.querySelector(s);
 const PRELOAD_SAMPLE=false;
 const SAMPLE_DATA=[];
 
@@ -86,6 +94,61 @@ async function hashPass(pw){
 }
 let lockHash='';try{lockHash=localStorage.getItem(PK)||''}catch(e){}
 const saveLock=h=>{lockHash=h||'';try{if(lockHash)localStorage.setItem(PK,lockHash);else localStorage.removeItem(PK)}catch(e){ask('Could not save password on this device.',1)}};
+let appLock={enabled:false,passHash:'',bioId:''};
+try{const a=JSON.parse(localStorage.getItem(AK));if(a)appLock={enabled:!!a.enabled,passHash:String(a.passHash||''),bioId:String(a.bioId||'')}}catch(e){}
+const saveAppLock=()=>{try{localStorage.setItem(AK,JSON.stringify(appLock))}catch(e){ask('Could not save app lock settings.',1)}};
+let unlocked=!appLock.enabled,hiddenAt=0;
+const b64e=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)));
+const b64d=str=>Uint8Array.from(atob(str),c=>c.charCodeAt(0));
+async function registerBio(){
+  if(!window.PublicKeyCredential||!navigator.credentials?.create||location.protocol!='https:'){
+    return{ok:false,err:'Face ID / Touch ID requires opening your hosted HTTPS link (GitHub Pages / Netlify) on iPhone or Mac.'};
+  }
+  try{
+    const challenge=crypto.getRandomValues(new Uint8Array(32));
+    const uid=crypto.getRandomValues(new Uint8Array(16));
+    const cred=await navigator.credentials.create({publicKey:{
+      challenge,
+      rp:{name:'Kakaeibo Ledger',id:location.hostname},
+      user:{id:uid,name:'owner',displayName:'Kakaeibo Owner'},
+      pubKeyCredParams:[{type:'public-key',alg:-7},{type:'public-key',alg:-257}],
+      authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required'},
+      timeout:60000
+    }});
+    if(!cred?.rawId)return{ok:false,err:'Biometric setup was cancelled.'};
+    appLock.bioId=b64e(cred.rawId);saveAppLock();
+    return{ok:true};
+  }catch(e){return{ok:false,err:'Could not enable Face ID / Touch ID ('+(e.name||'cancelled')+').'}}
+}
+async function verifyBio(){
+  if(!appLock.bioId||!navigator.credentials?.get)return{ok:false,err:'Face ID / Touch ID is not available here. Use your password below.'};
+  try{
+    const challenge=crypto.getRandomValues(new Uint8Array(32));
+    const res=await navigator.credentials.get({publicKey:{
+      challenge,
+      allowCredentials:[{type:'public-key',id:b64d(appLock.bioId)}],
+      userVerification:'required',
+      timeout:60000
+    }});
+    return res?{ok:true}:{ok:false,err:'Face ID verification cancelled.'};
+  }catch(e){return{ok:false,err:'Face ID was cancelled or unavailable. Use your password below.'}}
+}
+function renderLockOverlay(errMsg){
+  const el=$('#lock-wrap');if(!el)return;
+  if(!appLock.enabled||unlocked){el.innerHTML='';return}
+  el.innerHTML=`<div class="lock-ov" role="dialog" aria-modal="true" aria-label="Unlock Kakaeibo Ledger">
+    <div class="lock-card">
+      <div><h2 style="margin:0 0 4px">Kakaeibo Ledger</h2><div class="mut">Unlock to view your expenses and lists</div></div>
+      ${appLock.bioId?`<button type="button" class="p" data-bio-unlock="1">Unlock with Face ID / Touch ID</button>`:''}
+      <form id="unlock-form" style="grid-template-columns:1fr;gap:10px">
+        <label>Password<input type="password" id="unlock-pw" name="pw" required autocomplete="current-password" placeholder="App password or Data Lock password"></label>
+        <button class="${appLock.bioId?'':'p'}">Unlock with password</button>
+      </form>
+      <div class="mut" style="font-size:12px">Forgot your app password? Enter your <strong>Data Lock password</strong> (used to delete data) to unlock.</div>
+      ${errMsg?`<div class="over" style="font-size:13px">${esc(errMsg)}</div>`:''}
+    </div>
+  </div>`;
+}
 
 let customCats=[];try{const c=JSON.parse(localStorage.getItem(CK));if(Array.isArray(c))customCats=c.filter(x=>typeof x=='string'&&x.trim()&&!DEFAULT_CATS.includes(x.trim()))}catch(e){}
 const allCats=()=>[...DEFAULT_CATS,...customCats];
@@ -127,6 +190,29 @@ if(PRELOAD_SAMPLE&&!hasStoredDb&&SAMPLE_DATA.length){
 let tab='home',editId=null,month=iso(new Date).slice(0,7),range='6',by='month',last=allCats()[6];
 let addMode='multi',multiDate=iso(new Date),multiDraft={};
 let menuSec='grocery',incMonth=iso(new Date).slice(0,7);
+const DEFAULT_REC=['Rent','Electricity','Gas','Yoga + FTC','Tiffin','Subscriptions','WiFi','Mobile talktime'];
+let recCats=DEFAULT_REC.slice(),cfDismissed='';
+try{const r=JSON.parse(localStorage.getItem(RK));if(Array.isArray(r?.cats))recCats=r.cats;if(r?.dismissed)cfDismissed=r.dismissed}catch(e){}
+const saveRec=()=>{try{localStorage.setItem(RK,JSON.stringify({cats:recCats,dismissed:cfDismissed}))}catch(e){}};
+const shiftMonth=(m,delta)=>{const d=new Date(+m.slice(0,4),+m.slice(5,7)-1+delta,1);return iso(d).slice(0,7)};
+let cfTo=iso(new Date).slice(0,7),cfFrom=shiftMonth(cfTo,-1),cfDraft={};
+function initCfDraft(){
+  const src=byCat(inMonth(cfFrom)),existing=new Set(inMonth(cfTo).map(e=>e.c));
+  cfDraft={};
+  for(const[c,v]of src){
+    const isRec=recCats.includes(c);
+    cfDraft[c]={sel:isRec&&!existing.has(c),a:String(v),n:'Carried forward',exists:existing.has(c),src:v};
+  }
+}
+function cfStats(){
+  let count=0,total=0;
+  for(const[c,d]of Object.entries(cfDraft)){if(d.sel){count++;const n=parseFloat(d.a);if(n>0)total+=n}}
+  return{count,total:Math.round(total*100)/100};
+}
+function updateCfBar(){
+  const el=$('#cf-summary');if(!el)return;
+  const st=cfStats();el.innerHTML=`<strong>${st.count} selected</strong> · Total: <strong>${money(st.total)}</strong>`;
+}
 let calcOpen=false,calcExpr='',calcLastVal=null,lastAmtInput=null;
 
 const bars=a=>{const r=byCat(a);return r.length?r.map(([c,v])=>`<div class="bar"><span>${esc(c)}</span><span>${money(v)}</span><i style="width:${v/r[0][1]*100}%"></i></div>`).join(''):'<p class="mut">No expenses yet. Tap Record to add one.</p>'};
@@ -299,8 +385,30 @@ menu(){
     <div>${customCats.length?customCats.map(c=>`<span class="cat-chip">${esc(c)}<button type="button" data-del-cat="${esc(c)}" title="Remove">×</button></span>`).join(''):'<span class="mut">No custom categories added yet.</span>'}</div>
   </section>`;
   const lockView=()=>`<section>
-    <h2>Set data lock password</h2>
-    <p class="mut">${lockHash?'A data lock password is active. It is required before deleting all local data in History → Export and backup.':'Set a password here to protect the Delete all data button in History → Export and backup.'}</p>
+    <h2>App unlock (Face ID / Touch ID + Password)</h2>
+    <p class="mut">Lock the app when opened or resumed. Use Face ID / Touch ID on your iPhone or Mac, with your App Password as backup. If you forget your App Password, your <strong>Data Lock password</strong> below will also unlock the app.</p>
+    <div class="row" style="margin-bottom:12px">
+      <span class="tag ${appLock.enabled?'lo':''}">${appLock.enabled?'App lock: ON':'App lock: OFF'}</span>
+      ${appLock.bioId?'<span class="tag lo">Face ID / Touch ID enabled</span>':''}
+      ${appLock.enabled?'<button type="button" class="sm" data-lock-now="1">Lock now</button>':''}
+    </div>
+    <form id="applock-form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">
+      <label>${appLock.passHash?'New app unlock password':'Set app unlock password'}<input type="password" name="apw" required minlength="4" autocomplete="new-password" placeholder="At least 4 characters"></label>
+      <label>Confirm app password<input type="password" name="acpw" required minlength="4" autocomplete="new-password" placeholder="Re-enter password"></label>
+      <div class="row" style="align-self:end">
+        <button class="p">${appLock.enabled?'Update & keep ON':'Enable app lock'}</button>
+        ${appLock.enabled?'<button type="button" class="danger" data-disable-applock="1">Turn off</button>':''}
+      </div>
+    </form>
+    <div class="row" style="margin-top:12px">
+      <button type="button" class="sm" data-setup-bio="1">${appLock.bioId?'Re-register Face ID / Touch ID':'Enable Face ID / Touch ID'}</button>
+      ${appLock.bioId?'<button type="button" class="sm" data-rem-bio="1">Disable Face ID</button>':''}
+    </div>
+    <p id="applock-msg" role="status" class="mut" style="margin:8px 0 0"></p>
+  </section>
+  <section>
+    <h2>Data lock password (Delete data &amp; recovery)</h2>
+    <p class="mut">${lockHash?'Active: required before deleting all local data, and also works as your recovery password if you forget your App Lock password.':'Set a Data Lock password to protect Delete all data and serve as your recovery password if you forget your App Lock password.'}</p>
     <form id="lock-form" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px">
       ${lockHash?'<label>Current password<input type="password" name="cur" required autocomplete="current-password"></label>':''}
       <label>${lockHash?'New password':'Data lock password'}<input type="password" name="npw" required minlength="4" autocomplete="new-password" placeholder="At least 4 characters"></label>
@@ -320,7 +428,8 @@ menu(){
       <button type="button" class="hub-card" data-tab="add"><strong>Record Expense</strong><span>Single or multi-tile entry</span></button>
       <button type="button" class="hub-card" data-tab="income"><strong>Monthly Income</strong><span>${budget.income?money(sav)+' saved so far':'Set income'}</span></button>
       <button type="button" class="hub-card" data-tab="budget"><strong>Set Limits</strong><span>Monthly &amp; category caps</span></button>
-      <button type="button" class="hub-card" data-msec="lock"><strong>Set Data Lock Password</strong><span>${lockHash?'Password active':'Not set yet'}</span></button>
+      <button type="button" class="hub-card" data-open-cf="1"><strong>Carry Forward</strong><span>Copy fixed bills to new month</span></button>
+      <button type="button" class="hub-card" data-msec="lock"><strong>App &amp; Data Lock</strong><span>${appLock.enabled?'App lock ON':'Face ID &amp; passwords'}</span></button>
     </div>
   </section>
   <div class="seg" style="margin-top:14px">
@@ -331,6 +440,32 @@ menu(){
     <button type="button" class="${menuSec=='lock'?'on':''}" data-msec="lock">Data lock</button>
   </div>
   ${menuSec=='grocery'?listView('grocery','Grocery list','e.g. Milk, Tomatoes, Rice'):menuSec=='shopping'?listView('shopping','Shopping list','e.g. Running shoes, Charger'):menuSec=='notes'?notesView():menuSec=='cats'?catsView():lockView()}`;
+},
+carry(){
+  const srcEntries=Object.entries(cfDraft);
+  srcEntries.sort((a,b)=>(recCats.includes(b[0])?1:0)-(recCats.includes(a[0])?1:0)||b[1].src-a[1].src);
+  const st=cfStats(),nextM=shiftMonth(ym(0),1);
+  return `<section>
+    <h2>Carry forward fixed expenses</h2>
+    <p class="mut">Copy recurring expenses (like Rent, WiFi, Tiffin) from a previous month into a new month. You can adjust any amount right here or edit/delete entries later in History.</p>
+    <div class="row" style="margin:10px 0">
+      <label style="min-width:165px">Copy from month<input type="month" id="cf-from" value="${cfFrom}"></label>
+      <label style="min-width:165px">Into month<input type="month" id="cf-to" value="${cfTo}"></label>
+      ${cfTo!=nextM?`<button type="button" class="sm" data-cf-next="${nextM}" style="margin-top:20px">Switch to ${short(nextM)}</button>`:''}
+    </div>
+    ${srcEntries.length?`<div>${srcEntries.map(([c,d],i)=>`<div class="cf-row">
+      <button type="button" class="chk-box" data-cf-toggle="${esc(c)}" aria-label="Select ${esc(c)}" style="${d.sel?'background:var(--acc);color:var(--on);border-color:var(--acc)':''}">${d.sel?'✓':''}</button>
+      <div><strong>${esc(c)}</strong>${d.exists?`<span class="cf-badge">Already in ${short(cfTo)}</span>`:''}<div class="mut">${short(cfFrom)}: ${money(d.src)}</div></div>
+      <input class="cf-amt" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="Amount (₹)" data-cfa="${esc(c)}" value="${esc(d.a)}">
+      <input class="cf-note" type="text" placeholder="Note" data-cfn="${esc(c)}" value="${esc(d.n)}">
+    </div>`).join('')}</div>
+    <div class="multi-bar">
+      <div id="cf-summary"><strong>${st.count} selected</strong> · Total: <strong>${money(st.total)}</strong></div>
+      <button type="button" class="p" data-cf-save="1">Carry forward to ${short(cfTo)}</button>
+    </div>`
+    :`<p class="mut">No expenses found in ${mName(cfFrom)} to carry forward. Pick another source month above.</p>`}
+    <p id="cf-msg" role="status" class="mut" style="margin-top:8px"></p>
+  </section>`;
 },
 income(){
   const a=inMonth(incMonth),spent=sum(a),inc=budget.income,sav=inc-spent,L=lim(incMonth).limit;
@@ -382,8 +517,9 @@ const years=[...new Set([...db.map(e=>e.d.slice(0,4)),...picks.y])].sort();
 const diff=(a,b)=>`<td class="${b>a?'over':''}">${b>a?'+':b<a?'−':''}${money(Math.abs(Math.round((b-a)*100)/100))}</td>`;
 const row=(t,v)=>`<tr><td>${esc(t)}</td>${v.map(x=>`<td>${money(x)}</td>`).join('')}${diff(v[n-2],v[n-1])}</tr>`;
 return `<section><div class="row"><select id="cmp" aria-label="Compare">${opts([['2','Two months'],['3','Three months'],['y','Two years']],cmpMode)}</select>${P.map((p,i)=>cmpMode=='y'?`<select data-p="${i}" aria-label="Year ${i+1}">${opts(years.map(y=>[y,y]),p)}</select>`:`<input type="month" data-p="${i}" aria-label="Month ${i+1}" value="${p}">`).join('')}</div>${columns(data.map((d,i)=>[names[i],sum(d),hue(i)]))}<p class="mut">A month or year still in progress shows spending so far.</p></section><section><h2>By category</h2><div class="tw scroll"><table><tr><th>Category</th>${names.map((x,i)=>`<th><i class="dot" style="background:${hue(i)}"></i>${x}</th>`).join('')}<th>Change, last two</th></tr>${cats.map(c=>row(c,P.map((_,i)=>val(i,c)))).join('')}${row('Total',data.map(sum))}</table></div></section><section><details><summary>Side by side bars</summary>${cats.map(c=>{const v=P.map((_,i)=>val(i,c)),m=Math.max(1,...v);return `<div class="bar"><span>${esc(c)}</span><span></span>${v.map((x,i)=>`<i title="${names[i]}: ${money(x)}" style="width:${x/m*100}%;background:${hue(i)}"></i>`).join('')}</div>`}).join('')}</details></section>`},
-home(){const now=new Date,a=db.filter(e=>e.d.startsWith(iso(now).slice(0,7)));
-return `<div class="hero"><div class="mut">${now.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div><div class="big">${money(sum(a))}</div><div>spent in ${now.toLocaleDateString('en-IN',{month:'long'})}</div></div><div class="row"><button class="p" data-tab="add">Record expense</button><button data-tab="history">View this month</button><button data-tab="analysis">Analysis</button><button data-tab="budget">Set limits</button><button data-tab="income">Income</button><button data-tab="menu">Notes &amp; Lists</button></div>${banner(ym(0))}${limits()}<section><h2>This month by category</h2>${grid(a,ym(0))}</section>`},
+home(){const now=new Date,curM=iso(now).slice(0,7),a=db.filter(e=>e.d.startsWith(curM)),prevM=shiftMonth(curM,-1),prevA=inMonth(prevM);
+const cfPrompt=(!a.length&&prevA.length&&cfDismissed!==curM)?`<section style="border:1.5px solid var(--acc)"><h2>New month: carry forward fixed expenses?</h2><p class="mut">You haven't recorded expenses for ${mName(curM)} yet. Carry forward recurring bills like Rent &amp; WiFi from ${mName(prevM)} in one tap.</p><div class="row"><button class="p" data-open-cf="${curM}">Carry forward from ${short(prevM)}</button><button data-cf-dismiss="${curM}">Not now</button></div></section>`:'';
+return `<div class="hero"><div class="mut">${now.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div><div class="big">${money(sum(a))}</div><div>spent in ${now.toLocaleDateString('en-IN',{month:'long'})}</div></div><div class="row"><button class="p" data-tab="add">Record expense</button><button data-open-cf="1">Carry forward</button><button data-tab="history">View this month</button><button data-tab="analysis">Analysis</button><button data-tab="budget">Set limits</button><button data-tab="income">Income</button><button data-tab="menu">Notes &amp; Lists</button></div>${cfPrompt}${banner(ym(0))}${limits()}<section><h2>This month by category</h2>${grid(a,ym(0))}</section>`},
 add(){
   const cats=allCats();
   if(editId){
@@ -433,6 +569,7 @@ function render(){
   $('#nav').innerHTML=[['home','Home'],['add','Record'],['history','History'],['analysis','Analysis'],['compare','Compare']].map(([k,t])=>`<button data-tab="${k}" class="${k==tab?'on':''}">${t}</button>`).join('');
   const mb=$('#menu-btn');if(mb)mb.classList.toggle('on',tab=='menu');
   renderCalc();
+  renderLockOverlay();
 }
 
 async function give(name,data,type){const file=new File([data],name,{type});
@@ -471,6 +608,10 @@ document.addEventListener('input',ev=>{
   }else if(t.dataset.mn!==undefined){
     const c=allCats()[+t.dataset.mn];
     if(c){multiDraft[c]=multiDraft[c]||{sel:true,a:'',n:''};multiDraft[c].n=t.value}
+  }else if(t.dataset.cfa!==undefined){
+    const c=t.dataset.cfa;if(cfDraft[c]){cfDraft[c].a=t.value;cfDraft[c].sel=true;updateCfBar()}
+  }else if(t.dataset.cfn!==undefined){
+    const c=t.dataset.cfn;if(cfDraft[c])cfDraft[c].n=t.value;
   }
 });
 
@@ -504,6 +645,31 @@ document.addEventListener('click',async ev=>{
   if(d.tab){tab=d.tab;editId=null;if(tab=='history')month=iso(new Date).slice(0,7);render();scrollTo(0,0);return}
   if(d.addmode){addMode=d.addmode;render();return}
   if(d.msec){menuSec=d.msec;render();return}
+  if(d.openCf){
+    cfTo=(d.openCf==='1')?ym(0):d.openCf;
+    cfFrom=shiftMonth(cfTo,-1);
+    initCfDraft();tab='carry';editId=null;render();scrollTo(0,0);return;
+  }
+  if(d.cfNext){cfTo=d.cfNext;cfFrom=shiftMonth(cfTo,-1);initCfDraft();render();return}
+  if(d.cfDismiss){cfDismissed=d.cfDismiss;saveRec();render();return}
+  if(d.cfToggle!==undefined){
+    const c=d.cfToggle;if(cfDraft[c]){cfDraft[c].sel=!cfDraft[c].sel;render()}return;
+  }
+  if(d.cfSave){
+    const picked=Object.entries(cfDraft).filter(([,x])=>x.sel&&parseFloat(x.a)>0);
+    if(!picked.length){const m=$('#cf-msg');if(m)m.textContent='Select at least one expense with an amount greater than 0.';return}
+    const dt=cfTo+'-01';
+    picked.forEach(([c,x],i)=>{
+      const amt=Math.round(parseFloat(x.a)*100)/100;
+      db.push({id:Date.now()+'-cf'+i+'-'+Math.random(),d:dt,c,a:amt,n:String(x.n||'').trim()});
+    });
+    recCats=[...new Set([...picked.map(([c])=>c)])];
+    save();saveRec();
+    const tot=Math.round(picked.reduce((t,[,x])=>t+parseFloat(x.a)*100,0))/100;
+    initCfDraft();render();
+    const m=$('#cf-msg');if(m)m.textContent=`Carried forward ${picked.length} expense${picked.length>1?'s':''} (${money(tot)}) to ${mName(cfTo)}. You can edit any of them anytime in History.`;
+    return;
+  }
   if(d.tile!==undefined){
     const idx=+d.tile,c=allCats()[idx];
     if(c){
@@ -550,6 +716,29 @@ document.addEventListener('click',async ev=>{
     }
     return;
   }
+  if(d.bioUnlock){
+    const res=await verifyBio();
+    if(res.ok){unlocked=true;renderLockOverlay()}else{renderLockOverlay(res.err)}
+    return;
+  }
+  if(d.lockNow){unlocked=false;renderLockOverlay();return}
+  if(d.setupBio){
+    if(!appLock.passHash){const m=$('#applock-msg');if(m)m.textContent='Set an App Unlock password above first so you always have a password backup.';return}
+    const res=await registerBio();
+    if(res.ok){appLock.enabled=true;saveAppLock();render();const m=$('#applock-msg');if(m)m.textContent='Face ID / Touch ID enabled for unlocking Kakaeibo Ledger.'}
+    else{const m=$('#applock-msg');if(m)m.textContent=res.err}
+    return;
+  }
+  if(d.remBio){appLock.bioId='';saveAppLock();render();const m=$('#applock-msg');if(m)m.textContent='Face ID / Touch ID disabled. App password remains active.';return}
+  if(d.disableApplock){
+    const pw=await askPass('Enter your App Lock password (or Data Lock password) to turn off App Lock:');
+    if(pw===null)return;
+    const h=await hashPass(pw);
+    if(h!==appLock.passHash&&(!lockHash||h!==lockHash)){ask('Incorrect password.',1);return}
+    appLock.enabled=false;unlocked=true;saveAppLock();render();
+    const m=$('#applock-msg');if(m)m.textContent='App lock turned off.';
+    return;
+  }
   if(d.remLock){
     const pw=await askPass('Enter your current Data Lock password to remove it:');
     if(pw===null)return;
@@ -586,7 +775,7 @@ document.addEventListener('click',async ev=>{
     const pw=await askPass('Enter your Data Lock password to confirm deleting all data:');
     if(pw===null)return;
     if(await hashPass(pw)!==lockHash){ask('Incorrect password. No data was deleted.',1);return}
-    db=[];save();budget=clean();saveB();customCats=[];saveCats();ws=defaultWs();saveWs();render();
+    db=[];save();budget=clean();saveB();customCats=[];saveCats();ws=defaultWs();saveWs();recCats=DEFAULT_REC.slice();cfDismissed='';saveRec();render();
     ask('All local data has been deleted.',1);
     return;
   }
@@ -594,10 +783,25 @@ document.addEventListener('click',async ev=>{
   if(d.edit){editId=d.edit;tab='add';render();scrollTo(0,0)}
   if(d.del&&await ask('Delete this expense?')){db=db.filter(e=>e.id!==d.del);save();render()}
   if(d.x=='xlsx')xlsx();if(d.x=='pdf')pdf();
-  if(d.x=='json')give('kakaeibo-ledger-backup.json',JSON.stringify({expenses:db,budget,customCats,workspace:ws}),'application/json');
+  if(d.x=='json')give('kakaeibo-ledger-backup.json',JSON.stringify({expenses:db,budget,customCats,workspace:ws,recurring:recCats}),'application/json');
 });
 
 document.addEventListener('submit',async ev=>{
+  if(ev.target.id=='unlock-form'){
+    ev.preventDefault();const f=Object.fromEntries(new FormData(ev.target));
+    const h=await hashPass(f.pw);
+    if((appLock.passHash&&h===appLock.passHash)||(lockHash&&h===lockHash)){unlocked=true;renderLockOverlay();return}
+    renderLockOverlay('Incorrect password. Try your App password or Data Lock password.');
+    return;
+  }
+  if(ev.target.id=='applock-form'){
+    ev.preventDefault();const f=Object.fromEntries(new FormData(ev.target)),m=$('#applock-msg');
+    if(String(f.apw||'').length<4){if(m)m.textContent='Password must be at least 4 characters.';return}
+    if(f.apw!==f.acpw){if(m)m.textContent='Passwords do not match.';return}
+    appLock.passHash=await hashPass(f.apw);appLock.enabled=true;unlocked=true;saveAppLock();render();
+    const m2=$('#applock-msg');if(m2)m2.textContent='App lock enabled. You can now also enable Face ID / Touch ID below.';
+    return;
+  }
   if(ev.target.id=='lock-form'){
     ev.preventDefault();const f=Object.fromEntries(new FormData(ev.target)),m=$('#lock-msg');
     if(lockHash){
@@ -652,6 +856,8 @@ document.addEventListener('change',async ev=>{
   else if(t.id=='by')by=t.value;
   else if(t.id=='bmonth'){if(t.value)bmonth=t.value}
   else if(t.id=='incmonth'){if(t.value)incMonth=t.value}
+  else if(t.id=='cf-from'){if(t.value){cfFrom=t.value;initCfDraft()}}
+  else if(t.id=='cf-to'){if(t.value){cfTo=t.value;cfFrom=shiftMonth(cfTo,-1);initCfDraft()}}
   else if(t.id=='multi-date'){if(t.value)multiDate=t.value;return}
   else if(t.id=='dir')dir=t.value;
   else if(t.id=='hmode')hmode=t.value;
@@ -667,6 +873,7 @@ document.addEventListener('change',async ev=>{
       db=a.map(e=>({...e,id:String(e.id),n:String(e.n||'')}));save();
       if(j.budget){budget=clean(j.budget);saveB()}
       if(j.workspace){ws={notes:Array.isArray(j.workspace.notes)?j.workspace.notes:[],shopping:Array.isArray(j.workspace.shopping)?j.workspace.shopping:[],grocery:Array.isArray(j.workspace.grocery)?j.workspace.grocery:[]};saveWs()}
+      if(Array.isArray(j.recurring)){recCats=j.recurring;saveRec()}
       ask('Restored '+db.length+' expenses.',1);
     }catch(e){ask('That is not a valid Kakaeibo Ledger backup file.',1)}
   }else return;
@@ -676,7 +883,7 @@ document.addEventListener('change',async ev=>{
 const root=document.documentElement;let th;try{th=localStorage.getItem('theme')}catch(e){}
 root.dataset.theme=th||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
 $('#theme').onclick=()=>{const t=root.dataset.theme=='dark'?'light':'dark';root.dataset.theme=t;try{localStorage.setItem('theme',t)}catch(e){}};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tab=='home')render()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now()}else{if(appLock.enabled&&hiddenAt&&Date.now()-hiddenAt>15000){unlocked=false;renderLockOverlay()}if(tab=='home')render()}});
 navigator.storage?.persist?.();if('serviceWorker'in navigator&&location.protocol=='https:')navigator.serviceWorker.register('sw.js');
 render();
 </script></body></html>
