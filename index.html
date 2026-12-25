@@ -386,7 +386,7 @@ menu(){
   </section>`;
   const lockView=()=>`<section>
     <h2>App unlock (Face ID / Touch ID + Password)</h2>
-    <p class="mut">Lock the app when opened or resumed. Use Face ID / Touch ID on your iPhone or Mac, with your App Password as backup. If you forget your App Password, your <strong>Data Lock password</strong> below will also unlock the app.</p>
+    <p class="mut">Lock the app when closed and reopened (stays unlocked while minimizing to check other apps). Use Face ID / Touch ID on your iPhone or Mac, with your App Password as backup. If you forget your App Password, your <strong>Data Lock password</strong> below will also unlock the app.</p>
     <div class="row" style="margin-bottom:12px">
       <span class="tag ${appLock.enabled?'lo':''}">${appLock.enabled?'App lock: ON':'App lock: OFF'}</span>
       ${appLock.bioId?'<span class="tag lo">Face ID / Touch ID enabled</span>':''}
@@ -883,7 +883,7 @@ document.addEventListener('change',async ev=>{
 const root=document.documentElement;let th;try{th=localStorage.getItem('theme')}catch(e){}
 root.dataset.theme=th||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
 $('#theme').onclick=()=>{const t=root.dataset.theme=='dark'?'light':'dark';root.dataset.theme=t;try{localStorage.setItem('theme',t)}catch(e){}};
-document.addEventListener('visibilitychange',()=>{if(document.hidden){hiddenAt=Date.now()}else{if(appLock.enabled&&hiddenAt&&Date.now()-hiddenAt>15000){unlocked=false;renderLockOverlay()}if(tab=='home')render()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&tab=='home')render()});
 navigator.storage?.persist?.();if('serviceWorker'in navigator&&location.protocol=='https:')navigator.serviceWorker.register('sw.js');
 render();
 </script></body></html>
