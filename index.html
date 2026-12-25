@@ -67,6 +67,8 @@ textarea{width:100%;min-height:84px;resize:vertical}
 @media(max-width:600px){.cf-row{grid-template-columns:auto 1fr}.cf-row .cf-amt,.cf-row .cf-note{grid-column:2}}
 .lock-ov{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:20px}
 .lock-card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px;width:100%;max-width:360px;box-shadow:0 12px 32px rgba(0,0,0,.15);display:grid;gap:12px}
+.more-menu{margin-top:10px}.more-menu summary{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:14px;font-weight:600;list-style:none;min-height:40px}.more-menu summary::-webkit-details-marker{display:none}.more-menu summary::after{content:'▾';font-size:12px;color:var(--mut)}.more-menu[open] summary::after{content:'▴'}.more-stack{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-top:8px;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+
 
 
 </style></head><body>
@@ -539,7 +541,7 @@ const row=(t,v)=>`<tr><td>${esc(t)}</td>${v.map(x=>`<td>${money(x)}</td>`).join(
 return `<section><div class="row"><select id="cmp" aria-label="Compare">${opts([['2','Two months'],['3','Three months'],['y','Two years']],cmpMode)}</select>${P.map((p,i)=>cmpMode=='y'?`<select data-p="${i}" aria-label="Year ${i+1}">${opts(years.map(y=>[y,y]),p)}</select>`:`<input type="month" data-p="${i}" aria-label="Month ${i+1}" value="${p}">`).join('')}</div>${columns(data.map((d,i)=>[names[i],sum(d),hue(i)]))}<p class="mut">A month or year still in progress shows spending so far.</p></section><section><h2>By category</h2><div class="tw scroll"><table><tr><th>Category</th>${names.map((x,i)=>`<th><i class="dot" style="background:${hue(i)}"></i>${x}</th>`).join('')}<th>Change, last two</th></tr>${cats.map(c=>row(c,P.map((_,i)=>val(i,c)))).join('')}${row('Total',data.map(sum))}</table></div></section><section><details><summary>Side by side bars</summary>${cats.map(c=>{const v=P.map((_,i)=>val(i,c)),m=Math.max(1,...v);return `<div class="bar"><span>${esc(c)}</span><span></span>${v.map((x,i)=>`<i title="${names[i]}: ${money(x)}" style="width:${x/m*100}%;background:${hue(i)}"></i>`).join('')}</div>`}).join('')}</details></section>`},
 home(){const now=new Date,curM=iso(now).slice(0,7),a=db.filter(e=>e.d.startsWith(curM)),prevM=shiftMonth(curM,-1),prevA=inMonth(prevM);
 const cfPrompt=(!a.length&&prevA.length&&cfDismissed!==curM)?`<section style="border:1.5px solid var(--acc)"><h2>New month: carry forward fixed expenses?</h2><p class="mut">You haven't recorded expenses for ${mName(curM)} yet. Carry forward recurring bills like Rent &amp; WiFi from ${mName(prevM)} in one tap.</p><div class="row"><button class="p" data-open-cf="${curM}">Carry forward from ${short(prevM)}</button><button data-cf-dismiss="${curM}">Not now</button></div></section>`:'';
-return `<div class="hero"><div class="mut">${now.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div><div class="big">${money(sum(a))}</div><div>spent in ${now.toLocaleDateString('en-IN',{month:'long'})}</div></div><div class="row"><button class="p" data-tab="add">Record expense</button><button data-open-cf="1">Carry forward</button><button data-tab="history">View this month</button><button data-tab="analysis">Analysis</button><button data-tab="budget">Set limits</button><button data-tab="income">Income</button><button data-tab="menu">Notes &amp; Lists</button></div>${cfPrompt}${banner(ym(0))}${limits()}<section><h2>This month by category</h2>${grid(a,ym(0))}</section>`},
+return `<div class="hero"><div class="mut">${now.toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</div><div class="big">${money(sum(a))}</div><div>spent in ${now.toLocaleDateString('en-IN',{month:'long'})}</div></div><div class="row"><button class="p" data-tab="add">Record expense</button><button data-tab="history">View this month</button><button data-tab="menu">Notes &amp; Lists</button></div><details class="more-menu"><summary>More options</summary><div class="more-stack"><button data-tab="analysis">Analysis</button><button data-tab="budget">Set limits</button><button data-tab="income">Income</button><button data-open-cf="1">Carry forward</button></div></details>${cfPrompt}${banner(ym(0))}${limits()}<section><h2>This month by category</h2>${grid(a,ym(0))}</section>`},
 add(){
   const cats=allCats();
   if(editId){
@@ -575,14 +577,45 @@ add(){
 },
 history(){const a=inMonth(hmode=='year'?year:month),yrs=[...new Set([year,...db.map(e=>e.d.slice(0,4))])].sort().reverse(),totA=sum(a)||1;
 return `<section><div class="row"><select id="hmode" aria-label="Show">${opts([['month','Month'],['year','Year']],hmode)}</select>${hmode=='year'?`<select id="year" aria-label="Year">${opts(yrs.map(y=>[y,y]),year)}</select>`:`<input type="month" id="month" aria-label="Month" value="${month}">`}${sortBox()}<strong>Total ${money(sum(a))}</strong></div>${hmode=='month'?banner(month):''}${pie(byCat(a))}<div class="tw scroll"><table><tr><th>Category</th><th>Amount</th><th>Share</th></tr>${sorted(byCat(a)).map(([c,v])=>`<tr><td>${esc(c)}${hmode=='month'&&crossed(c,v,month)?FLAG:''}</td><td>${money(v)}</td><td>${(v/totA*100).toFixed(1)}%</td></tr>`).join('')}</table></div></section><section><h2>All months</h2>${columns([...Array(12)].map((_,i)=>ym(11-i)).map(m=>[short(m),sum(inMonth(m))]))}<div class="tw"><table><tr><th>Month</th><th>Total</th><th></th></tr>${Object.keys(group(db,e=>e.d.slice(0,7))).sort().reverse().map(m=>`<tr><td>${mName(m)}${monthFlags(m).length?FLAG:''}</td><td>${money(sum(inMonth(m)))}</td><td><button data-m="${m}">View</button></td></tr>`).join('')}</table></div></section><section><details><summary>All expenses (${a.length}), edit or delete</summary><div class="scroll">${rows(a)}</div></details></section><section><h2>Export and backup</h2><div class="row"><button data-x="xlsx">Excel</button><button data-x="pdf">PDF</button><button data-x="json">Backup</button><label>Restore backup<input type="file" id="restore" accept=".json"></label><button class="danger" data-clear-all="1">Delete all data</button></div><p class="mut" style="margin:8px 0 0">Deleting all local data requires double confirmation and your Data Lock password (set in Menu &amp; Lists → Data lock).</p></section>`},
-analysis(){const s=new Date;s.setDate(1);s.setMonth(s.getMonth()-range+1);const from=range=='0'?'':iso(s).slice(0,7),to=iso(new Date);
+analysis(){
+const now=new Date,curM=ym(0),prevM=shiftMonth(curM,-1),curA=inMonth(curM),prevA=inMonth(prevM);
+const curSpent=sum(curA),prevSpent=sum(prevA),diffFull=Math.round((curSpent-prevSpent)*100)/100;
+const dayNow=now.getDate(),daysInM=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(),daysLeft=Math.max(0,daysInM-dayNow);
+const prevSameDay=sum(prevA.filter(e=>+e.d.slice(8,10)<=dayNow)),diffPace=Math.round((curSpent-prevSameDay)*100)/100;
+const histMs=[1,2,3,4,5,6].map(k=>shiftMonth(curM,-k)).filter(m=>inMonth(m).length>0);
+const fixedSet=new Set(recCats);
+let remFixed=0;
+for(const c of fixedSet){
+  if(sum(curA.filter(e=>e.c==c))>0)continue;
+  const vals=histMs.slice(0,3).map(m=>sum(inMonth(m).filter(e=>e.c==c))).filter(v=>v>0);
+  if(vals.length)remFixed+=vals.reduce((t,v)=>t+v,0)/vals.length;
+}
+remFixed=Math.round(remFixed);
+const curVar=sum(curA.filter(e=>!fixedSet.has(e.c))),curVarDaily=dayNow>0?curVar/dayNow:0;
+const histVarRates=histMs.map(m=>{const dm=new Date(+m.slice(0,4),+m.slice(5,7),0).getDate();return sum(inMonth(m).filter(e=>!fixedSet.has(e.c)))/dm});
+const histVarDaily=histVarRates.length?histVarRates.reduce((t,v)=>t+v,0)/histVarRates.length:curVarDaily;
+const w=Math.min(0.85,Math.max(0.15,dayNow/daysInM));
+const blendedDaily=histVarRates.length?(w*curVarDaily+(1-w)*histVarDaily):curVarDaily;
+const remVar=Math.round(blendedDaily*daysLeft);
+const predicted=Math.round(curSpent+remFixed+remVar);
+const curLim=lim(curM).limit;
+const curInsight=`<section>
+  <h2>${mName(curM)} vs. ${mName(prevM)} &amp; forecast</h2>
+  <div class="stat-grid">
+    <div class="stat"><div class="k">Spent in ${short(curM)}</div><div class="v">${money(curSpent)}</div></div>
+    <div class="stat"><div class="k">vs. ${short(prevM)} (full month)</div><div class="v ${diffFull>0?'over':''}">${prevSpent?(diffFull>0?'+'+money(diffFull)+' more':diffFull<0?money(Math.abs(diffFull))+' less':'Same'):'No prior data'}</div>${prevSpent?`<div class="mut" style="font-size:12px;margin-top:4px">Day 1–${dayNow} pace: ${diffPace>0?'+'+money(diffPace)+' more':diffPace<0?money(Math.abs(diffPace))+' less':'Same'}</div>`:''}</div>
+    <div class="stat"><div class="k">Predicted ${short(curM)} total</div><div class="v ${curLim&&predicted>curLim?'over':''}">${money(predicted)}</div><div class="mut" style="font-size:12px;margin-top:4px">${daysLeft} day${daysLeft==1?'':'s'} left</div></div>
+  </div>
+  <p class="mut" style="margin:6px 0 0">Forecast = ${money(curSpent)} spent + ${money(remFixed)} remaining fixed bills + ${money(remVar)} projected variable spend (${money(Math.round(blendedDaily))}/day blended with ${histMs.length?`last ${histMs.length} month${histMs.length>1?'s':''}`:'current pace'}).${curLim?` Monthly limit: ${money(curLim)}.`:''}</p>
+</section>`;
+const s=new Date;s.setDate(1);s.setMonth(s.getMonth()-range+1);const from=range=='0'?'':iso(s).slice(0,7),to=iso(new Date);
 const a=db.filter(e=>e.d>=from&&e.d<=to);
 const key=e=>by=='year'?e.d.slice(0,4):by=='month'?e.d.slice(0,7):(d=>(d.setDate(d.getDate()-(d.getDay()+6)%7),iso(d)))(day(e.d));
 const g=Object.entries(group(a,key)).sort(),max=Math.max(1,...g.map(x=>sum(x[1])));
 const name=k=>by=='year'?k:by=='month'?day(k+'-01').toLocaleDateString('en-IN',{month:'short',year:'2-digit'}):day(k).toLocaleDateString('en-IN',{day:'numeric',month:'short'});
 const cats=byCat(a),tot=sum(a);
 const months=Object.entries(group(a,e=>e.d.slice(0,7))).sort().reverse();
-return `<section><div class="row"><select id="range" aria-label="Period">${opts([['3','Last 3 months'],['6','Last 6 months'],['12','Last 1 year'],['0','All time']],range)}</select><select id="by" aria-label="Split">${opts([['week','By week'],['month','By month'],['year','By year']],by)}</select>${sortBox()}</div><div class="mut" style="margin-top:10px">Total spent</div><div class="big">${money(tot)}</div></section>`+(a.length?`<section><h2>Spending over time</h2><div class="cols">${g.map(([k,l])=>`<div class="col"><span>${money(Math.round(sum(l)))}</span><b style="height:${sum(l)/max*75}%${by=='month'&&monthFlags(k).length?';background:var(--bad)':''}"></b><span>${name(k)}</span></div>`).join('')}</div></section><section><h2>Over limit, month by month</h2>${months.map(([m])=>[m,monthFlags(m)]).filter(x=>x[1].length).map(([m,f])=>`<p><strong>${mName(m)}</strong> ${FLAG}<br>${f.map(esc).join('<br>')}</p>`).join('')||'<p class="mut">No limits crossed in this period.</p>'}</section>${tags(cats)}<section><h2>Where it went</h2>${pie(cats)}${grid(a)}</section><section><h2>Monthly totals</h2>${months.map(([m,l])=>`<div class="item"><span>${mName(m)}</span><span></span><strong>${money(sum(l))}</strong></div>`).join('')}</section>`:'<section>No expenses in this period.</section>')}};
+return curInsight+`<section><div class="row"><select id="range" aria-label="Period">${opts([['3','Last 3 months'],['6','Last 6 months'],['12','Last 1 year'],['0','All time']],range)}</select><select id="by" aria-label="Split">${opts([['week','By week'],['month','By month'],['year','By year']],by)}</select>${sortBox()}</div><div class="mut" style="margin-top:10px">Total spent</div><div class="big">${money(tot)}</div></section>`+(a.length?`<section><h2>Spending over time</h2><div class="cols">${g.map(([k,l])=>`<div class="col"><span>${money(Math.round(sum(l)))}</span><b style="height:${sum(l)/max*75}%${by=='month'&&monthFlags(k).length?';background:var(--bad)':''}"></b><span>${name(k)}</span></div>`).join('')}</div></section><section><h2>Over limit, month by month</h2>${months.map(([m])=>[m,monthFlags(m)]).filter(x=>x[1].length).map(([m,f])=>`<p><strong>${mName(m)}</strong> ${FLAG}<br>${f.map(esc).join('<br>')}</p>`).join('')||'<p class="mut">No limits crossed in this period.</p>'}</section>${tags(cats)}<section><h2>Where it went</h2>${pie(cats)}${grid(a)}</section><section><h2>Monthly totals</h2>${months.map(([m,l])=>`<div class="item"><span>${mName(m)}</span><span></span><strong>${money(sum(l))}</strong></div>`).join('')}</section>`:'<section>No expenses in this period.</section>')}};
 
 function render(){
   $('#view').innerHTML=views[tab]();
