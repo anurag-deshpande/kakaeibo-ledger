@@ -97,7 +97,7 @@ const saveLock=h=>{lockHash=h||'';try{if(lockHash)localStorage.setItem(PK,lockHa
 let appLock={enabled:false,passHash:'',bioId:''};
 try{const a=JSON.parse(localStorage.getItem(AK));if(a)appLock={enabled:!!a.enabled,passHash:String(a.passHash||''),bioId:String(a.bioId||'')}}catch(e){}
 const saveAppLock=()=>{try{localStorage.setItem(AK,JSON.stringify(appLock))}catch(e){ask('Could not save app lock settings.',1)}};
-let unlocked=!appLock.enabled,hiddenAt=0;
+let unlocked=!appLock.enabled,hiddenAt=0,lockShowPass=false,bioAutoTried=false;
 const b64e=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)));
 const b64d=str=>Uint8Array.from(atob(str),c=>c.charCodeAt(0));
 async function registerBio(){
@@ -121,7 +121,7 @@ async function registerBio(){
   }catch(e){return{ok:false,err:'Could not enable Face ID / Touch ID ('+(e.name||'cancelled')+').'}}
 }
 async function verifyBio(){
-  if(!appLock.bioId||!navigator.credentials?.get)return{ok:false,err:'Face ID / Touch ID is not available here. Use your password below.'};
+  if(!appLock.bioId||!navigator.credentials?.get)return{ok:false,code:'Unsupported',err:'Face ID / Touch ID is not available here. Use your password below.'};
   try{
     const challenge=crypto.getRandomValues(new Uint8Array(32));
     const res=await navigator.credentials.get({publicKey:{
@@ -130,16 +130,36 @@ async function verifyBio(){
       userVerification:'required',
       timeout:60000
     }});
-    return res?{ok:true}:{ok:false,err:'Face ID verification cancelled.'};
-  }catch(e){return{ok:false,err:'Face ID was cancelled or unavailable. Use your password below.'}}
+    return res?{ok:true}:{ok:false,code:'Cancelled',err:'Face ID verification cancelled. Try again or use your password.'};
+  }catch(e){return{ok:false,code:e.name||'Error',err:'Face ID failed or was cancelled. Try again or enter your password.'}}
 }
 function renderLockOverlay(errMsg){
   const el=$('#lock-wrap');if(!el)return;
   if(!appLock.enabled||unlocked){el.innerHTML='';return}
+  const bioFirst=!!appLock.bioId&&!lockShowPass;
+  if(bioFirst){
+    el.innerHTML=`<div class="lock-ov" role="dialog" aria-modal="true" aria-label="Unlock Kakaeibo Ledger">
+      <div class="lock-card" style="text-align:center">
+        <div><h2 style="margin:0 0 4px">Kakaeibo Ledger</h2><div class="mut">Unlock with Face ID / Touch ID</div></div>
+        <button type="button" class="p" data-bio-unlock="1">Unlock with Face ID / Touch ID</button>
+        <button type="button" class="sm ghost" data-show-pass="1" style="border:0;color:var(--mut)">Use password instead</button>
+      </div>
+    </div>`;
+    if(!bioAutoTried){
+      bioAutoTried=true;
+      setTimeout(async()=>{
+        if(unlocked||!appLock.enabled||!appLock.bioId)return;
+        const res=await verifyBio();
+        if(res.ok){unlocked=true;lockShowPass=false;bioAutoTried=false;renderLockOverlay()}
+        else if(res.code!=='NotAllowedError'){lockShowPass=true;renderLockOverlay(res.err)}
+      },120);
+    }
+    return;
+  }
   el.innerHTML=`<div class="lock-ov" role="dialog" aria-modal="true" aria-label="Unlock Kakaeibo Ledger">
     <div class="lock-card">
       <div><h2 style="margin:0 0 4px">Kakaeibo Ledger</h2><div class="mut">Unlock to view your expenses and lists</div></div>
-      ${appLock.bioId?`<button type="button" class="p" data-bio-unlock="1">Unlock with Face ID / Touch ID</button>`:''}
+      ${appLock.bioId?`<button type="button" class="p" data-bio-unlock="1">Try Face ID / Touch ID again</button>`:''}
       <form id="unlock-form" style="grid-template-columns:1fr;gap:10px">
         <label>Password<input type="password" id="unlock-pw" name="pw" required autocomplete="current-password" placeholder="App password or Data Lock password"></label>
         <button class="${appLock.bioId?'':'p'}">Unlock with password</button>
@@ -718,10 +738,12 @@ document.addEventListener('click',async ev=>{
   }
   if(d.bioUnlock){
     const res=await verifyBio();
-    if(res.ok){unlocked=true;renderLockOverlay()}else{renderLockOverlay(res.err)}
+    if(res.ok){unlocked=true;lockShowPass=false;bioAutoTried=false;renderLockOverlay()}
+    else{lockShowPass=true;renderLockOverlay(res.err)}
     return;
   }
-  if(d.lockNow){unlocked=false;renderLockOverlay();return}
+  if(d.showPass){lockShowPass=true;renderLockOverlay();const i=$('#unlock-pw');if(i)i.focus();return}
+  if(d.lockNow){unlocked=false;lockShowPass=false;bioAutoTried=false;renderLockOverlay();return}
   if(d.setupBio){
     if(!appLock.passHash){const m=$('#applock-msg');if(m)m.textContent='Set an App Unlock password above first so you always have a password backup.';return}
     const res=await registerBio();
@@ -790,7 +812,7 @@ document.addEventListener('submit',async ev=>{
   if(ev.target.id=='unlock-form'){
     ev.preventDefault();const f=Object.fromEntries(new FormData(ev.target));
     const h=await hashPass(f.pw);
-    if((appLock.passHash&&h===appLock.passHash)||(lockHash&&h===lockHash)){unlocked=true;renderLockOverlay();return}
+    if((appLock.passHash&&h===appLock.passHash)||(lockHash&&h===lockHash)){unlocked=true;lockShowPass=false;bioAutoTried=false;renderLockOverlay();return}
     renderLockOverlay('Incorrect password. Try your App password or Data Lock password.');
     return;
   }
